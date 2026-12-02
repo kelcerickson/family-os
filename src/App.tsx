@@ -575,14 +575,97 @@ function stripeStyle(colors) {
 }
 
 
+// ── Screensaver photo admin ───────────────────────────────────────────────────
+const MAX_SS_PHOTOS = 6;
+function resizeImageFile(file, maxDim = 1280, quality = 0.72) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Could not read file"));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Not a valid image"));
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const c = document.createElement("canvas");
+        c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        resolve(c.toDataURL("image/jpeg", quality));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function ScreensaverPhotosAdmin({ photos, setPhotos }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  async function persist(list) {
+    setPhotos(list);
+    try { await SB.upsertSetting("screensaver_photos", JSON.stringify(list)); setErr(""); }
+    catch (e) { setErr("Couldn't save: " + (e && e.message ? e.message : e)); }
+  }
+  async function onPick(e) {
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (!files.length) return;
+    setBusy(true); setErr("");
+    try {
+      const room = MAX_SS_PHOTOS - photos.length;
+      const out = [];
+      for (const f of files.slice(0, Math.max(0, room))) out.push(await resizeImageFile(f));
+      if (files.length > room) setErr(`Only ${MAX_SS_PHOTOS} photos allowed — extra ones were skipped.`);
+      if (out.length) await persist([...photos, ...out]);
+    } catch (x) { setErr(x.message); }
+    setBusy(false);
+  }
+  return (
+    <div style={{ background:T.white, borderRadius:16, border:`2px solid ${T.border}`, padding:"18px 20px", marginBottom:24 }}>
+      <div style={{ display:"flex", alignItems:"center", gap:10, marginBottom:12 }}>
+        <span style={{ fontSize:20 }}>🖼️</span>
+        <div>
+          <div style={{ fontFamily:"'Fredoka',sans-serif", fontSize:16, fontWeight:700, color:T.text }}>Screensaver Photos</div>
+          <div style={{ fontFamily:"'Nunito',sans-serif", fontSize:12, color:T.muted }}>Up to {MAX_SS_PHOTOS} photos. One photo stays put; more than one rotates every 30 seconds. The message shows on top.</div>
+        </div>
+      </div>
+      <div style={{ display:"flex", flexWrap:"wrap", gap:10, marginBottom:12 }}>
+        {photos.map((p, i) => (
+          <div key={i} style={{ position:"relative", width:110, height:80, borderRadius:10, overflow:"hidden", border:`2px solid ${T.border}` }}>
+            <img src={p} alt="" style={{ width:"100%", height:"100%", objectFit:"cover" }} />
+            <button onClick={() => persist(photos.filter((_, j) => j !== i))}
+              style={{ position:"absolute", top:3, right:3, width:24, height:24, borderRadius:12, border:"none", background:"rgba(0,0,0,0.65)", color:"#fff", fontSize:14, cursor:"pointer", lineHeight:"24px", padding:0 }}>×</button>
+          </div>
+        ))}
+        {photos.length === 0 && <div style={{ fontFamily:"'Nunito',sans-serif", fontSize:13, color:T.muted }}>No photos yet — the starry night background is used.</div>}
+      </div>
+      {photos.length < MAX_SS_PHOTOS && (
+        <label style={{ display:"inline-block", padding:"12px 20px", borderRadius:12, background:"#1A2F4B", color:"#fff", fontFamily:"'Fredoka',sans-serif", fontSize:14, fontWeight:700, cursor:"pointer" }}>
+          {busy ? "Adding…" : "＋ Add photos"}
+          <input type="file" accept="image/*" multiple onChange={onPick} disabled={busy} style={{ display:"none" }} />
+        </label>
+      )}
+      {err && <div style={{ marginTop:10, fontFamily:"'Nunito',sans-serif", fontSize:13, color:"#C0392B" }}>{err}</div>}
+    </div>
+  );
+}
+
 // ── Screensaver ───────────────────────────────────────────────────────────────
 // Replace this URL with your family photo. Upload to any public image host
 // (Google Photos shared link, Dropbox, Imgur, etc.) and paste the direct image URL here.
 const FAMILY_PHOTO_URL = ""; // <-- paste your photo URL here
 const SCREENSAVER_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
 
-function Screensaver({ onDismiss, message }) {
+function Screensaver({ onDismiss, message, photos }) {
   const [time, setTime] = useState(new Date());
+  const [photoIdx, setPhotoIdx] = useState(0);
+  const photoList = (photos && photos.length) ? photos : (FAMILY_PHOTO_URL ? [FAMILY_PHOTO_URL] : []);
+  const photoCount = photoList.length;
+  useEffect(() => {
+    if (photoCount < 2) return;
+    const id = setInterval(() => setPhotoIdx(i => (i + 1) % photoCount), 30000);
+    return () => clearInterval(id);
+  }, [photoCount]);
+  const curPhoto = photoCount ? photoList[photoIdx % photoCount] : "";
 
   useEffect(() => {
     const interval = setInterval(() => setTime(new Date()), 1000);
@@ -610,10 +693,10 @@ function Screensaver({ onDismiss, message }) {
       }}
     >
       {/* Background */}
-      {FAMILY_PHOTO_URL ? (
+      {curPhoto ? (
         <div style={{
           position: "absolute", inset: 0,
-          backgroundImage: `url(${FAMILY_PHOTO_URL})`,
+          backgroundImage: `url("${curPhoto}")`, transition: "background-image 1s",
           backgroundSize: "cover", backgroundPosition: "center",
           filter: "brightness(0.45)",
         }} />
@@ -2403,7 +2486,7 @@ function ProgressPage({ family, goals, setGoals, streaks, weekPts, rainbowDays, 
 // ════════════════════════════════════════════════════════════════════════════
 // ADMIN PAGE
 // ════════════════════════════════════════════════════════════════════════════
-function AdminPage({ family, events, setEvents, tasks, setTasks, goals, setGoals, choreAssignments, setChoreAssignments, customChores, saveCustomChores, trips, saveTrips, zoneCfg, saveZoneCfg, dbTaskRows, dbGoalRows, onReload, screensaverMsg, setScreensaverMsg }) {
+function AdminPage({ family, events, setEvents, tasks, setTasks, goals, setGoals, choreAssignments, setChoreAssignments, customChores, saveCustomChores, trips, saveTrips, zoneCfg, saveZoneCfg, dbTaskRows, dbGoalRows, onReload, screensaverMsg, setScreensaverMsg, screensaverPhotos, setScreensaverPhotos }) {
   const [tab, setTab] = useState("calendar");
   const memberMap = Object.fromEntries(family.map(m => [m.id, m]));
 
@@ -2441,6 +2524,8 @@ function AdminPage({ family, events, setEvents, tasks, setTasks, goals, setGoals
       </div>
 
       <div style={{ padding:"24px 24px 100px", maxWidth:900, margin:"0 auto", overflowY:"scroll", minHeight:"calc(100vh - 140px)", WebkitOverflowScrolling:"touch", touchAction:"pan-y" }}>
+
+        <ScreensaverPhotosAdmin photos={screensaverPhotos || []} setPhotos={setScreensaverPhotos} />
 
         {/* Screensaver Message */}
         <div style={{ background:T.white, borderRadius:16, border:`2px solid ${T.border}`, padding:"18px 20px", marginBottom:24 }}>
@@ -3438,6 +3523,7 @@ function AppInner() {
   const [weekPts,          setWeekPts]          = useState(INIT_WEEK_PTS);
   const [rainbowDays,      setRainbowDays]       = useState([]);
   const [screensaverMsg,   setScreensaverMsg]    = useState("");
+  const [screensaverPhotos, setScreensaverPhotos] = useState([]);
   const [allCompletions,   setAllCompletions]    = useState([]);
   const [dbTaskRows,       setDbTaskRows]        = useState([]);
   const [dbGoalRows,       setDbGoalRows]        = useState([]);
@@ -3492,6 +3578,13 @@ function AppInner() {
           if (local) setScreensaverMsg(local);
         } catch {}
       }
+      try {
+        const phRows = await SB.getSetting("screensaver_photos").catch(() => []);
+        if (phRows && phRows[0] && phRows[0].value) {
+          const arr = JSON.parse(phRows[0].value);
+          if (Array.isArray(arr)) setScreensaverPhotos(arr);
+        }
+      } catch {}
       const choreSettingRows = await SB.getSetting("custom_chores").catch(() => []);
       if (choreSettingRows && choreSettingRows[0] && choreSettingRows[0].value) {
         try { setCustomChores(JSON.parse(choreSettingRows[0].value)); } catch {}
@@ -3670,7 +3763,7 @@ function AppInner() {
   const goAdmin = () => { window.location.hash = "#admin"; };
 
   const checklistAlertEl = checklistAlert ? (<ChecklistAlert type={checklistAlert} family={family} tasks={tasks} choreAssignments={choreAssignments} customChores={customChores} zoneCfg={zoneCfg} completions={null} onDismiss={()=>setChecklistAlert(null)}/>) : null;
-  const screensaverEl = screensaver && !checklistAlert ? <Screensaver onDismiss={() => setScreensaver(false)} message={screensaverMsg} /> : null;
+  const screensaverEl = screensaver && !checklistAlert ? <Screensaver onDismiss={() => setScreensaver(false)} message={screensaverMsg} photos={screensaverPhotos} /> : null;
 
   if (loading) return (
     <>
@@ -3692,7 +3785,7 @@ function AppInner() {
     trips={trips} saveTrips={saveTrips}
     zoneCfg={zoneCfg} saveZoneCfg={saveZoneCfg}
     dbTaskRows={dbTaskRows} dbGoalRows={dbGoalRows} onReload={loadAll}
-    screensaverMsg={screensaverMsg} setScreensaverMsg={setScreensaverMsg}
+    screensaverMsg={screensaverMsg} setScreensaverMsg={setScreensaverMsg} screensaverPhotos={screensaverPhotos} setScreensaverPhotos={setScreensaverPhotos}
   />;
 
   return (
