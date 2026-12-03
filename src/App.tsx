@@ -575,6 +575,62 @@ function stripeStyle(colors) {
 }
 
 
+// ── Admin editor for the weekend profile ──────────────────────────────────────
+function WeekendProfileAdmin({ days, setDays }) {
+  const [draft, setDraft] = useState(() => JSON.parse(JSON.stringify(days)));
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState("");
+  useEffect(() => { setDraft(JSON.parse(JSON.stringify(days))); }, [days]);
+  if (!weekendProfileActive()) return null;
+  const dayLabel = (d) => { const [y, m, da] = d.date.split("-").map(Number); const dt = new Date(y, m-1, da); return `${DAY_NAMES[dt.getDay()]} ${MONTHS[m-1]} ${da}`; };
+  const upd = (di, ei, patch) => setDraft(dr => dr.map((d, i) => i !== di ? d : { ...d, events: d.events.map((e, j) => j !== ei ? e : { ...e, ...patch }) }));
+  const del = (di, ei) => setDraft(dr => dr.map((d, i) => i !== di ? d : { ...d, events: d.events.filter((_, j) => j !== ei) }));
+  const add = (di) => setDraft(dr => dr.map((d, i) => i !== di ? d : { ...d, events: [...d.events, { title: "New event", startH: 12, dur: 1 }] }));
+  async function save() {
+    setSaving(true); setMsg("");
+    try {
+      await SB.upsertSetting("weekend_profile", JSON.stringify(draft));
+      setDays(draft); setMsg("✓ Saved");
+      setTimeout(() => setMsg(""), 3000);
+    } catch (e) { setMsg("Couldn't save: " + (e && e.message ? e.message : e)); }
+    setSaving(false);
+  }
+  const sel = { padding:"8px 6px", borderRadius:8, border:`2px solid ${T.border}`, fontFamily:"'Fredoka',sans-serif", fontSize:13, background:T.white };
+  return (
+    <div style={{ background:T.white, borderRadius:16, border:`2px solid ${T.border}`, padding:"18px 20px", marginBottom:24 }}>
+      <div style={{ display:"flex", alignItems:"center", gap:10, marginBottom:12 }}>
+        <span style={{ fontSize:20 }}>{WEEKEND_PROFILE.emoji}</span>
+        <div>
+          <div style={{ fontFamily:"'Fredoka',sans-serif", fontSize:16, fontWeight:700, color:T.text }}>{WEEKEND_PROFILE.name}</div>
+          <div style={{ fontFamily:"'Nunito',sans-serif", fontSize:12, color:T.muted }}>Edit names and times, add or remove events, then tap Save. Shows on the Calendar tab until Sunday.</div>
+        </div>
+      </div>
+      {draft.map((d, di) => (
+        <div key={d.date} style={{ marginBottom:14 }}>
+          <div style={{ fontFamily:"'Fredoka',sans-serif", fontSize:14, fontWeight:700, color:WEEKEND_PROFILE.color, marginBottom:6 }}>{dayLabel(d)}</div>
+          {d.events.map((e, ei) => (
+            <div key={ei} style={{ display:"flex", flexWrap:"wrap", gap:6, alignItems:"center", marginBottom:6 }}>
+              <input value={e.title} onChange={ev => upd(di, ei, { title: ev.target.value })} style={{ ...sel, flex:"1 1 160px", minWidth:140 }} />
+              <select value={e.startH} onChange={ev => upd(di, ei, { startH: parseFloat(ev.target.value) })} style={sel}>
+                {(TIME_SLOTS.includes(e.startH) ? TIME_SLOTS : [...TIME_SLOTS, e.startH].sort((a, b) => a - b)).map(h => <option key={h} value={h}>{fmtClock(h)}</option>)}
+              </select>
+              <select value={e.dur} onChange={ev => upd(di, ei, { dur: parseFloat(ev.target.value) })} style={sel}>
+                {(DUR_OPTIONS.includes(e.dur) ? DUR_OPTIONS : [...DUR_OPTIONS, e.dur].sort((a, b) => a - b)).map(x => <option key={x} value={x}>{fmtDur(x)}</option>)}
+              </select>
+              <button onClick={() => del(di, ei)} style={{ width:34, height:34, borderRadius:17, border:"none", background:"#F3D9D9", color:"#C0392B", fontSize:16, cursor:"pointer" }}>×</button>
+            </div>
+          ))}
+          <button onClick={() => add(di)} style={{ padding:"6px 12px", borderRadius:99, border:`2px dashed ${T.border}`, background:"transparent", fontFamily:"'Fredoka',sans-serif", fontSize:13, fontWeight:600, color:T.sub, cursor:"pointer" }}>＋ Add event</button>
+        </div>
+      ))}
+      <div style={{ display:"flex", alignItems:"center", gap:12 }}>
+        <button onClick={save} disabled={saving} style={{ padding:"12px 24px", borderRadius:12, background:"#1A2F4B", color:"#fff", border:"none", fontFamily:"'Fredoka',sans-serif", fontSize:14, fontWeight:700, cursor:"pointer" }}>{saving ? "Saving…" : "Save weekend schedule"}</button>
+        {msg && <span style={{ fontFamily:"'Nunito',sans-serif", fontSize:13, color: msg.startsWith("✓") ? "#2D7A56" : "#C0392B" }}>{msg}</span>}
+      </div>
+    </div>
+  );
+}
+
 // ── Screensaver photo admin ───────────────────────────────────────────────────
 const MAX_SS_PHOTOS = 6;
 function resizeImageFile(file, maxDim = 1280, quality = 0.72) {
@@ -1450,11 +1506,11 @@ function layoutDayEvents(evs) {
 }
 
 // One column per person, side by side, for a single day.  cols = [{ m: member, evs: [events that day] }]
-function CalendarDayView({ cols, isToday, nowH }) {
+function CalendarDayView({ cols, isToday, nowH, scrollH = 8 }) {
   const scrollRef = useRef(null);
   useEffect(() => {
     if (!scrollRef.current) return;
-    const startH = isToday ? Math.min(Math.max(Math.floor(nowH) - 1, CAL_HOURS[0]), 16) : 8;
+    const startH = isToday ? Math.min(Math.max(Math.floor(nowH) - 1, CAL_HOURS[0]), 16) : scrollH;
     scrollRef.current.scrollTop = (startH - CAL_HOURS[0]) * CELL_H;
   }, []);
   const gridH = CAL_HOURS.length * CELL_H;
@@ -1516,13 +1572,62 @@ function CalendarDayView({ cols, isToday, nowH }) {
   );
 }
 
-function CalendarPage({ family, events }) {
+// ── Temporary calendar profile: Saya Baptism Weekend ─────────────────────────
+// Shows Thu–Sun as four side-by-side day columns. Times are Mountain time.
+// Automatically disappears after the last day (the app goes back to normal).
+const WEEKEND_PROFILE = {
+  id: "weekend", name: "Saya Baptism Weekend", emoji: "💧", color: "#2F7FB8", light: "#DCEEFA",
+  banner: "🧩 Puzzle Out · all weekend",
+  days: [
+    { date: "2026-12-03", events: [
+      { title: "Smash burgers", startH: 16.75, dur: 1 },
+      { title: "Saya game", startH: 17.75, dur: 1 },
+      { title: "Bazel game", startH: 18.75, dur: 1 },
+    ]},
+    { date: "2026-12-04", events: [
+      { title: "Camelback + Playground", startH: 10, dur: 3 },
+      { title: "Hibachi", startH: 17, dur: 1 },
+      { title: "Decorating Nutcrackers", startH: 18, dur: 3 },
+      { title: "Football game", startH: 18, dur: 3 },
+      { title: "Acai Bowls", startH: 20, dur: 1 },
+    ]},
+    { date: "2026-12-05", events: [
+      { title: "Breakfast – Breakfast burritos", startH: 7.5, dur: 1 },
+      { title: "Okrie Soccer", startH: 8.5, dur: 1 },
+      { title: "Saya Baptism", startH: 11, dur: 1 },
+      { title: "Lunch & Gathering", startH: 12, dur: 3 },
+      { title: "Dinner & Movie – The Village", startH: 16, dur: 4 },
+    ]},
+    { date: "2026-12-06", events: [
+      { title: "Waffle & Yoghurt Parfait Bar", startH: 8, dur: 1 },
+      { title: "Church", startH: 13, dur: 2 },
+      { title: "Giving machine performance", startH: 16, dur: 2 },
+      { title: "Pizza Bar + Christmas Devotional", startH: 18, dur: 1.5 },
+    ]},
+  ],
+};
+function weekendProfileActive() {
+  const d = getMountainToday();
+  const t = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+  return t <= WEEKEND_PROFILE.days[WEEKEND_PROFILE.days.length - 1].date;
+}
+
+function CalendarPage({ family, events, weekendDays }) {
   const memberMap = Object.fromEntries(family.map(m => [m.id, m]));
   const [view, setView] = useState("day");                                  // the Calendar tab opens on the Day view
   const [weekAnchor, setWeekAnchor] = useState(() => getMountainToday());     // the day shown (Day) / the week it falls in (Week)
   // Bazel, Okrie and Saya are on by default; Mom and Dad can be switched on with their name buttons
   const [visibleIds, setVisibleIds] = useState(() => { const on = family.filter(m => m.defaultOn).map(m => m.id); return new Set(on.length ? on : family.map(m => m.id)); });
   const step = view === "day" ? 1 : 7;
+  const profileAvail = weekendProfileActive();
+  const [profileOn, setProfileOn] = useState(profileAvail);                 // opens on the weekend profile while it's active
+  const profileCols = (weekendDays || WEEKEND_PROFILE.days).map(d => {
+    const [y, mo, da] = d.date.split("-").map(Number);
+    const dt = new Date(y, mo - 1, da);
+    const th = DAY_THEMES[dt.getDay()];
+    return { m: { id: d.date, name: `${DAYS_SHORT[dt.getDay()]} ${da}`, emoji: th.emoji, color: th.color },
+             evs: d.events.map((e, i) => ({ ...e, id: d.date + i })) };
+  });
   const [nowH, setNowH] = useState(mtNowH);
   useEffect(() => { const t = setInterval(() => setNowH(mtNowH()), 60000); return () => clearInterval(t); }, []);
   const weekDates = getWeekDates(weekAnchor);
@@ -1556,31 +1661,39 @@ function CalendarPage({ family, events }) {
         <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:10 }}>
           <div style={{ minWidth:0, flex:1 }}>
             <h1 style={{ fontSize: view === "day" ? 21 : 24, fontWeight:700, color:T.text, margin:0, lineHeight:1.15 }}>
-              {view === "day"
+              {profileOn ? `${WEEKEND_PROFILE.emoji} ${WEEKEND_PROFILE.name}` : view === "day"
                 ? `${DAY_NAMES[weekAnchor.getDay()]}, ${MONTHS[weekAnchor.getMonth()]} ${weekAnchor.getDate()}`
                 : `${MONTHS[weekDates[0].getMonth()]} ${weekDates[0].getFullYear()}`}
             </h1>
-            {view === "day" && (() => {
+            {profileOn && <div style={{ fontFamily:"'Nunito',sans-serif", fontSize:12, fontWeight:700, color:WEEKEND_PROFILE.color, marginTop:2 }}>Thu Dec 3 – Sun Dec 6 · {WEEKEND_PROFILE.banner}</div>}
+            {!profileOn && view === "day" && (() => {
               const th = DAY_THEMES[weekAnchor.getDay()];
               return <div style={{ fontFamily:"'Nunito',sans-serif", fontSize:12, fontWeight:700, color:th.color, marginTop:2 }}>{th.emoji} {th.label}{weekAnchor.toDateString() === todayStr ? " · Today" : ""}</div>;
             })()}
           </div>
           <div style={{ display:"flex", alignItems:"center", gap:8, flexShrink:0 }}>
-            <button onClick={() => setWeekAnchor(getMountainToday())}
+            <button onClick={() => { setProfileOn(false); setWeekAnchor(getMountainToday()); }}
               style={{ padding:"7px 14px", borderRadius:99, border:`2px solid ${T.border}`, background:T.white, cursor:"pointer", fontFamily:"'Fredoka',sans-serif", fontSize:13, fontWeight:700, color:T.sub }}>Today</button>
-            <div style={{ display:"inline-flex", borderRadius:99, overflow:"hidden", border:`2px solid ${T.border}`, background:T.stone }}>
+            {!profileOn && <div style={{ display:"inline-flex", borderRadius:99, overflow:"hidden", border:`2px solid ${T.border}`, background:T.stone }}>
               {[["day","Day"],["week","Week"]].map(([v, label]) => (
                 <button key={v} onClick={() => setView(v)}
                   style={{ padding:"7px 16px", border:"none", cursor:"pointer", fontFamily:"'Fredoka',sans-serif", fontSize:13, fontWeight:700, background: view === v ? T.text : "transparent", color: view === v ? "#fff" : T.sub }}>{label}</button>
               ))}
-            </div>
+            </div>}
           </div>
         </div>
         <div style={{ display:"flex", gap:6, overflowX:"auto", paddingBottom:10 }}>
+          {profileAvail && (
+            <button onClick={() => setProfileOn(true)}
+              style={{ display:"flex", alignItems:"center", gap:6, padding:"6px 14px", borderRadius:99, flexShrink:0, cursor:"pointer", background: profileOn?WEEKEND_PROFILE.light:T.stone, border: profileOn?`2px solid ${WEEKEND_PROFILE.color}`:"2px solid transparent", fontFamily:"'Fredoka',sans-serif" }}>
+              <span style={{fontSize:15}}>{WEEKEND_PROFILE.emoji}</span>
+              <span style={{ fontSize:14, fontWeight:600, color: profileOn?WEEKEND_PROFILE.color:T.muted, whiteSpace:"nowrap" }}>{WEEKEND_PROFILE.name}</span>
+            </button>
+          )}
           {family.map(m => {
-            const on = visibleIds.has(m.id);
+            const on = !profileOn && visibleIds.has(m.id);
             return (
-              <button key={m.id} onClick={() => setVisibleIds(s => { const n=new Set(s); n.has(m.id)?n.delete(m.id):n.add(m.id); return n; })}
+              <button key={m.id} onClick={() => { if (profileOn) { setProfileOn(false); setVisibleIds(new Set([m.id])); return; } setVisibleIds(s => { const n=new Set(s); n.has(m.id)?n.delete(m.id):n.add(m.id); return n; }); }}
                 style={{ display:"flex", alignItems:"center", gap:6, padding:"6px 14px", borderRadius:99, flexShrink:0, cursor:"pointer", background: on?m.light:T.stone, border: on?`2px solid ${m.color}`:"2px solid transparent", fontFamily:"'Fredoka',sans-serif" }}>
                 <span style={{fontSize:15}}>{m.emoji}</span>
                 <span style={{ fontSize:14, fontWeight:600, color: on?m.color:T.muted }}>{m.name}</span>
@@ -1590,7 +1703,7 @@ function CalendarPage({ family, events }) {
         </div>
       </div>
       {/* Left/Right week nav arrows */}
-      <button onClick={() => { const d=new Date(weekAnchor); d.setDate(d.getDate()-step); setWeekAnchor(d); }} style={{
+      {!profileOn && <button onClick={() => { const d=new Date(weekAnchor); d.setDate(d.getDate()-step); setWeekAnchor(d); }} style={{
         position:"fixed", left:0, top:"50%", transform:"translateY(-50%)",
         zIndex:50, width:44, height:80, background:T.white,
         border:`2px solid ${T.border}`, borderLeft:"none",
@@ -1598,8 +1711,8 @@ function CalendarPage({ family, events }) {
         display:"flex", alignItems:"center", justifyContent:"center",
         cursor:"pointer", boxShadow:"2px 0 12px rgba(0,0,0,0.08)",
         fontSize:22, color:T.sub, fontWeight:700,
-      }}>‹</button>
-      <button onClick={() => { const d=new Date(weekAnchor); d.setDate(d.getDate()+step); setWeekAnchor(d); }} style={{
+      }}>‹</button>}
+      {!profileOn && <button onClick={() => { const d=new Date(weekAnchor); d.setDate(d.getDate()+step); setWeekAnchor(d); }} style={{
         position:"fixed", right:0, top:"50%", transform:"translateY(-50%)",
         zIndex:50, width:44, height:80, background:T.white,
         border:`2px solid ${T.border}`, borderRight:"none",
@@ -1607,8 +1720,10 @@ function CalendarPage({ family, events }) {
         display:"flex", alignItems:"center", justifyContent:"center",
         cursor:"pointer", boxShadow:"-2px 0 12px rgba(0,0,0,0.08)",
         fontSize:22, color:T.sub, fontWeight:700,
-      }}>›</button>
-      {view === "day" ? (
+      }}>›</button>}
+      {profileOn ? (
+        <CalendarDayView cols={profileCols} isToday={false} nowH={nowH} scrollH={7} />
+      ) : view === "day" ? (
         <CalendarDayView cols={dayCols} isToday={weekAnchor.toDateString() === todayStr} nowH={nowH} />
       ) : (
       <div ref={el => { if(el && calScrollRef[0]!==el) { calScrollRef[0]=el; el.scrollTop=(8-CAL_HOURS[0])*CELL_H; }}} style={{ flex:1, overflowY:"auto", overflowX:"auto", WebkitOverflowScrolling:"touch" }}>
@@ -2486,7 +2601,7 @@ function ProgressPage({ family, goals, setGoals, streaks, weekPts, rainbowDays, 
 // ════════════════════════════════════════════════════════════════════════════
 // ADMIN PAGE
 // ════════════════════════════════════════════════════════════════════════════
-function AdminPage({ family, events, setEvents, tasks, setTasks, goals, setGoals, choreAssignments, setChoreAssignments, customChores, saveCustomChores, trips, saveTrips, zoneCfg, saveZoneCfg, dbTaskRows, dbGoalRows, onReload, screensaverMsg, setScreensaverMsg, screensaverPhotos, setScreensaverPhotos }) {
+function AdminPage({ family, events, setEvents, tasks, setTasks, goals, setGoals, choreAssignments, setChoreAssignments, customChores, saveCustomChores, trips, saveTrips, zoneCfg, saveZoneCfg, dbTaskRows, dbGoalRows, onReload, screensaverMsg, setScreensaverMsg, screensaverPhotos, setScreensaverPhotos, weekendDays, setWeekendDays }) {
   const [tab, setTab] = useState("calendar");
   const memberMap = Object.fromEntries(family.map(m => [m.id, m]));
 
@@ -2524,6 +2639,8 @@ function AdminPage({ family, events, setEvents, tasks, setTasks, goals, setGoals
       </div>
 
       <div style={{ padding:"24px 24px 100px", maxWidth:900, margin:"0 auto", overflowY:"scroll", minHeight:"calc(100vh - 140px)", WebkitOverflowScrolling:"touch", touchAction:"pan-y" }}>
+
+        <WeekendProfileAdmin days={weekendDays || WEEKEND_PROFILE.days} setDays={setWeekendDays} />
 
         <ScreensaverPhotosAdmin photos={screensaverPhotos || []} setPhotos={setScreensaverPhotos} />
 
@@ -3504,7 +3621,9 @@ function AdminGoals({ family, goals, setGoals, dbGoalRows }) {
 
 // ── Root App ──────────────────────────────────────────────────────────────────
 function AppInner() {
-  const [page, setPage]   = useState("today");
+  const [page, setPage]   = useState(() => weekendProfileActive() ? "calendar" : "today");
+  const [calKey, setCalKey] = useState(0);
+  const [weekendDays, setWeekendDays] = useState(WEEKEND_PROFILE.days);
   const [family]          = useState(FAMILY_INIT);
   const [adminMode, setAdminMode] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -3583,6 +3702,13 @@ function AppInner() {
         if (phRows && phRows[0] && phRows[0].value) {
           const arr = JSON.parse(phRows[0].value);
           if (Array.isArray(arr)) setScreensaverPhotos(arr);
+        }
+      } catch {}
+      try {
+        const wkRows = await SB.getSetting("weekend_profile").catch(() => []);
+        if (wkRows && wkRows[0] && wkRows[0].value) {
+          const arr = JSON.parse(wkRows[0].value);
+          if (Array.isArray(arr) && arr.length) setWeekendDays(arr);
         }
       } catch {}
       const choreSettingRows = await SB.getSetting("custom_chores").catch(() => []);
@@ -3732,7 +3858,7 @@ function AppInner() {
     let timer = null;
     function resetTimer() {
       if (timer) clearTimeout(timer);
-      timer = setTimeout(() => setScreensaver(true), SCREENSAVER_TIMEOUT_MS);
+      timer = setTimeout(() => { setScreensaver(true); if (weekendProfileActive()) { setPage("calendar"); setCalKey(k => k + 1); } }, SCREENSAVER_TIMEOUT_MS);
     }
     function onActivity() { setScreensaver(false); resetTimer(); }
     const events = ["mousedown","mousemove","keypress","touchstart","click","scroll"];
@@ -3785,7 +3911,7 @@ function AppInner() {
     trips={trips} saveTrips={saveTrips}
     zoneCfg={zoneCfg} saveZoneCfg={saveZoneCfg}
     dbTaskRows={dbTaskRows} dbGoalRows={dbGoalRows} onReload={loadAll}
-    screensaverMsg={screensaverMsg} setScreensaverMsg={setScreensaverMsg} screensaverPhotos={screensaverPhotos} setScreensaverPhotos={setScreensaverPhotos}
+    screensaverMsg={screensaverMsg} setScreensaverMsg={setScreensaverMsg} screensaverPhotos={screensaverPhotos} setScreensaverPhotos={setScreensaverPhotos} weekendDays={weekendDays} setWeekendDays={setWeekendDays}
   />;
 
   return (
@@ -3794,7 +3920,7 @@ function AppInner() {
       {screensaverEl}
       <TopBar onAdmin={goAdmin} />
       {page==="trips"    && <TripsPage    trips={trips} family={family} />}
-      {page==="calendar" && <CalendarPage family={family} events={events} />}
+      {page==="calendar" && <CalendarPage key={calKey} family={family} events={events} weekendDays={weekendDays} />}
       {page==="week"     && <WeekPage     family={family} tasks={tasks} choreAssignments={choreAssignments} customChores={customChores} allCompletions={allCompletions} zoneCfg={zoneCfg} />}
       {page==="today"    && <TodayPage    family={family} tasks={tasks} choreAssignments={choreAssignments} customChores={customChores} zoneCfg={zoneCfg}
         onRainbowDay={(memberId, dateStr) => {
